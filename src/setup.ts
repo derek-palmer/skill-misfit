@@ -159,7 +159,10 @@ export function readSetup(home: string, cwd: string): Setup {
         else if (/\.(mcpb|dxt)$/i.test(entry)) problems.push(`An MCP bundle ${where} does not show its server names`);
         else {
           const path = resolve(root, entry);
-          if (path === root || path.startsWith(root + sep)) return [path];
+          const inside = (base: string, target: string) => target === base || target.startsWith(base + sep);
+          // The real path too, so a symlink cannot lead out.
+          const real = existsSync(path) ? attempt(path, "", () => realpathSync(path)) : undefined;
+          if (inside(root, path) && (real === undefined || inside(realpathSync(root), real))) return [path];
           problems.push(`A path ${where} is outside the plugin's folder`);
         }
         return [];
@@ -214,7 +217,8 @@ export function readSetup(home: string, cwd: string): Setup {
   // folder per account, and an earlier account's folder can still be there. Their ids end in "@synced".
   const { organizationUuid, accountUuid } = section(userConfig, "oauthAccount", userPath);
   const synced = join(home, ".claude/plugins/synced", `${organizationUuid}_${accountUuid}`);
-  for (const folder of existsSync(synced) ? attempt(synced, [], () => readdirSync(synced)) : []) {
+  const signedIn = typeof organizationUuid === "string" && typeof accountUuid === "string";
+  for (const folder of signedIn && existsSync(synced) ? attempt(synced, [], () => readdirSync(synced)) : []) {
     const dir = join(synced, folder);
     const manifest = join(dir, ".claude-plugin/plugin.json");
     if (!existsSync(manifest)) continue;

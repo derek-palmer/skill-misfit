@@ -308,3 +308,27 @@ test("a plugin's server file can leave out the mcpServers key", () => {
   assert.deepEqual(plugin({}, { ".mcp.json": flat }).mcpServers, ["main"]);
   assert.deepEqual(plugin({ mcpServers: "./servers.json" }, { "servers.json": flat }).mcpServers, ["main"]);
 });
+
+test("a plugin.json path that leaves the plugin through a symlink is not read", () => {
+  const root = ".claude/plugins/synced/org_me/1111";
+  const { home, cwd } = machine({
+    ".claude.json": { oauthAccount: { organizationUuid: "org", accountUuid: "me" } },
+    [`${root}/.claude-plugin/plugin.json`]: { name: "p", mcpServers: "./link.json" },
+    "private.json": { mcpServers: { secret: {} } },
+  });
+  symlinkSync(join(home, "private.json"), join(home, root, "link.json"));
+  const found = readSetup(home, cwd);
+  assert.deepEqual(found.mcpServers, []);
+  assert.deepEqual(found.problems, [
+    `A path under "mcpServers" in ~/${root}/.claude-plugin/plugin.json is outside the plugin's folder`,
+  ]);
+});
+
+test("account ids that are not text do not name a synced folder", () => {
+  const found = setup({
+    ".claude.json": { oauthAccount: { organizationUuid: 1 } },
+    ".claude/plugins/synced/1_undefined/1111/.claude-plugin/plugin.json": { name: "p" },
+    ".claude/plugins/synced/1_undefined/1111/skills/one/SKILL.md": "x",
+  });
+  assert.deepEqual(found.skills, []);
+});
