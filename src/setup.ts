@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { MAX_CHARS, walk, type TextFile } from "./skill.ts";
 
 /** What the skill is checked against. Everything but the rules is names only: that config can hold secrets. */
@@ -112,10 +112,10 @@ export function readSetup(home: string, cwd: string): Setup {
   const skills = skillsIn(join(home, ".agents/skills"));
   const commands: string[] = [];
   const agents: string[] = [];
-  const addFolder = (dir: string, prefix = ""): void => {
-    skills.push(...skillsIn(join(dir, "skills")).map((name) => prefix + name));
-    commands.push(...markdownIn(join(dir, "commands")).map((name) => prefix + name));
-    agents.push(...markdownIn(join(dir, "agents")).map((name) => prefix + name));
+  const addFolder = (dir: string): void => {
+    skills.push(...skillsIn(join(dir, "skills")));
+    commands.push(...markdownIn(join(dir, "commands")));
+    agents.push(...markdownIn(join(dir, "agents")));
   };
   addFolder(join(home, ".claude"));
   addFolder(join(cwd, ".claude"));
@@ -141,12 +141,61 @@ export function readSetup(home: string, cwd: string): Setup {
   const addServers = (path: string) => mcpServers.push(...Object.keys(section(readJson(path), "mcpServers", path)));
   addServers(join(cwd, ".mcp.json"));
 
-  // ponytail: only a plugin's default folders are read. Read the paths in plugin.json too if custom ones matter.
+  /**
+   * Adds what a plugin brings. Its plugin.json can name more places: `skills`, `hooks` and `mcpServers` add to
+   * the default ones, `commands` and `agents` replace them. Claude Code does not load a path outside the plugin.
+   */
+  // ponytail: a marketplace entry can add places too. Read marketplace.json if that turns out to matter.
   const addPlugin = (name: string, dir: string): void => {
-    addFolder(dir, `${name}:`);
-    addServers(join(dir, ".mcp.json"));
-    const hooksPath = join(dir, "hooks/hooks.json");
-    hooks.push(...Object.keys(section(readJson(hooksPath), "hooks", hooksPath)).map((event) => `${event} (plugin ${name})`));
+    const root = resolve(dir);
+    const manifestPath = join(root, ".claude-plugin/plugin.json");
+    const manifest = readJson(manifestPath);
+    /** The entries under a key: full paths, and objects as they are. */
+    const entries = (key: string): (string | Json)[] =>
+      [manifest[key] ?? []].flat().flatMap((entry: unknown): (string | Json)[] => {
+        const where = `under "${key}" in ${show(manifestPath)}`;
+        if (isObject(entry)) return [entry];
+        if (typeof entry !== "string") problems.push(`An entry ${where} is not a path`);
+        else if (/\.(mcpb|dxt)$/i.test(entry)) problems.push(`An MCP bundle ${where} does not show its server names`);
+        else {
+          const path = resolve(root, entry);
+          if (path === root || path.startsWith(root + sep)) return [path];
+          problems.push(`A path ${where} is outside the plugin's folder`);
+        }
+        return [];
+      });
+    const paths = (key: string) => entries(key).filter((entry) => typeof entry === "string");
+    const fileName = (path: string) => (path.endsWith(".md") && existsSync(path) ? [basename(path, ".md")] : []);
+    /** The keys of an object kept in a default file, in files the manifest names, or in the manifest itself. */
+    const keys = (key: string, file: string) =>
+      [join(root, file), ...entries(key)].flatMap((entry) => {
+        if (typeof entry !== "string") return Object.keys(entry);
+        const config = readJson(entry);
+        // A plugin's server file can be the map itself, without the "mcpServers" key around it.
+        if (key === "mcpServers" && !(key in config)) return Object.keys(config).filter((name) => isObject(config[name]));
+        return Object.keys(section(config, key, entry));
+      });
+
+    const found = {
+      skills: [
+        ...skillsIn(join(root, "skills")),
+        ...paths("skills").flatMap((path) =>
+          existsSync(join(path, "SKILL.md")) ? [path === root ? name : basename(path)] : skillsIn(path),
+        ),
+      ],
+      commands: manifest.commands === undefined
+        ? markdownIn(join(root, "commands"))
+        : entries("commands").flatMap((entry) => {
+            if (typeof entry !== "string") return Object.keys(entry);
+            return entry.endsWith(".md") ? fileName(entry) : markdownIn(entry);
+          }),
+      agents: manifest.agents === undefined ? markdownIn(join(root, "agents")) : paths("agents").flatMap(fileName),
+    };
+    skills.push(...found.skills.map((skill) => `${name}:${skill}`));
+    commands.push(...found.commands.map((command) => `${name}:${command}`));
+    agents.push(...found.agents.map((agent) => `${name}:${agent}`));
+    hooks.push(...keys("hooks", "hooks/hooks.json").map((event) => `${event} (plugin ${name})`));
+    mcpServers.push(...keys("mcpServers", ".mcp.json"));
   };
   const pluginsPath = join(home, ".claude/plugins/installed_plugins.json");
   for (const [id, installs] of Object.entries(section(readJson(pluginsPath), "plugins", pluginsPath))) {
