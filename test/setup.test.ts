@@ -221,3 +221,35 @@ test("MCP servers and hooks are listed by name only, never with their commands o
 test("a config file that is not valid JSON is reported, not ignored", () => {
   assert.deepEqual(setup({ ".claude/settings.json": "{ nope" }).problems, ["~/.claude/settings.json is not valid JSON"]);
 });
+
+test("plugins synced from the signed-in claude.ai account count as installed, unless disabled", () => {
+  const plugin = (account: string, folder: string, name: string) => ({
+    [`.claude/plugins/synced/${account}/${folder}/.claude-plugin/plugin.json`]: { name },
+    [`.claude/plugins/synced/${account}/${folder}/skills/${name}-skill/SKILL.md`]: "x",
+    [`.claude/plugins/synced/${account}/${folder}/agents/${name}-agent.md`]: "x",
+    [`.claude/plugins/synced/${account}/${folder}/hooks/hooks.json`]: { hooks: { Stop: [] } },
+    [`.claude/plugins/synced/${account}/${folder}/.mcp.json`]: { mcpServers: { [`${name}-server`]: {} } },
+  });
+  const found = setup({
+    ".claude.json": { oauthAccount: { organizationUuid: "org", accountUuid: "me" } },
+    ".claude/settings.json": { enabledPlugins: { "off@synced": false } },
+    ...plugin("org_me", "1111~g2", "on"),
+    ...plugin("org_me", "2222", "off"),
+    ...plugin("org_other", "3333", "theirs"),
+    ".claude/plugins/synced/org_me/1111~g2.meta.json": {},
+  });
+  assert.deepEqual(found.skills, ["on:on-skill"]);
+  assert.deepEqual(found.agents, ["on:on-agent"]);
+  assert.deepEqual(found.hooks, ["Stop (plugin on)"]);
+  assert.deepEqual(found.mcpServers, ["on-server"]);
+  assert.deepEqual(found.problems, []);
+});
+
+test("synced plugins are skipped without a signed-in account, and one without a name is a problem", () => {
+  const files = { ".claude/plugins/synced/org_me/1111/.claude-plugin/plugin.json": { version: "1" } };
+  assert.deepEqual(setup(files).problems, []);
+  const oauthAccount = { organizationUuid: "org", accountUuid: "me" };
+  assert.deepEqual(setup({ ...files, ".claude.json": { oauthAccount } }).problems, [
+    "The plugin in ~/.claude/plugins/synced/org_me/1111 has no name",
+  ]);
+});

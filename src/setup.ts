@@ -141,7 +141,13 @@ export function readSetup(home: string, cwd: string): Setup {
   const addServers = (path: string) => mcpServers.push(...Object.keys(section(readJson(path), "mcpServers", path)));
   addServers(join(cwd, ".mcp.json"));
 
-  // ponytail: only a plugin's default folders are read. Read plugin.json too if custom paths turn out to matter.
+  // ponytail: only a plugin's default folders are read. Read the paths in plugin.json too if custom ones matter.
+  const addPlugin = (name: string, dir: string): void => {
+    addFolder(dir, `${name}:`);
+    addServers(join(dir, ".mcp.json"));
+    const hooksPath = join(dir, "hooks/hooks.json");
+    hooks.push(...Object.keys(section(readJson(hooksPath), "hooks", hooksPath)).map((event) => `${event} (plugin ${name})`));
+  };
   const pluginsPath = join(home, ".claude/plugins/installed_plugins.json");
   for (const [id, installs] of Object.entries(section(readJson(pluginsPath), "plugins", pluginsPath))) {
     if (enabled[id] === false) continue;
@@ -151,12 +157,21 @@ export function readSetup(home: string, cwd: string): Setup {
         problems.push(`The entry for plugin ${id} in ${show(pluginsPath)} has no install path`);
         continue;
       }
-      const dir = install.installPath;
-      addFolder(dir, `${name}:`);
-      addServers(join(dir, ".mcp.json"));
-      const hooksPath = join(dir, "hooks/hooks.json");
-      hooks.push(...Object.keys(section(readJson(hooksPath), "hooks", hooksPath)).map((event) => `${event} (plugin ${name})`));
+      addPlugin(name!, install.installPath);
     }
+  }
+
+  // Plugins from the user's claude.ai account are not in installed_plugins.json. Claude Code keeps them in a
+  // folder per account, and an earlier account's folder can still be there. Their ids end in "@synced".
+  const { organizationUuid, accountUuid } = section(userConfig, "oauthAccount", userPath);
+  const synced = join(home, ".claude/plugins/synced", `${organizationUuid}_${accountUuid}`);
+  for (const folder of existsSync(synced) ? attempt(synced, [], () => readdirSync(synced)) : []) {
+    const dir = join(synced, folder);
+    const manifest = join(dir, ".claude-plugin/plugin.json");
+    if (!existsSync(manifest)) continue;
+    const { name } = readJson(manifest);
+    if (typeof name !== "string") problems.push(`The plugin in ${show(dir)} has no name`);
+    else if (enabled[`${name}@synced`] !== false) addPlugin(name, dir);
   }
 
   const unique = (names: string[]) => [...new Set(names)].sort();

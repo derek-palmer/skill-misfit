@@ -46,7 +46,8 @@ Exit code: 0 nothing found, 1 something found, 2 the check did not finish.
 ## How it works
 
 1. It reads the skill's Markdown, your `CLAUDE.md` and `AGENTS.md` files with their `@` imports, and the
-   names of your skills, slash commands, subagents, hooks and MCP servers, including those from plugins.
+   names of your skills, slash commands, subagents, hooks and MCP servers, including those from plugins
+   and from plugins synced from your claude.ai account.
    Your own `~/.claude/CLAUDE.md` can import any file. Every other file can import only Markdown
    from its own folder, so a cloned repo cannot send your keys or `.env` files to the model.
    The report says what was left out.
