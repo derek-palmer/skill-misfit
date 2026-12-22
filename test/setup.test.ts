@@ -73,6 +73,18 @@ test("a project file cannot pull in files from outside its folder, by import or 
   assert.ok(problems.some((p) => p.includes("~/.ssh/key") && p.includes("outside")));
 });
 
+test("a repo file imported by the user's own file cannot import private files either", () => {
+  const { rules, problems } = setup({
+    ".claude/CLAUDE.md": "@~/code/repo/rules.md",
+    "code/repo/rules.md": "@~/.ssh/key @.env @more.md",
+    "code/repo/more.md": "more",
+    "code/repo/.env": "private",
+    ".ssh/key": "private",
+  });
+  assert.deepEqual(rules.map((r) => r.path), ["~/.claude/CLAUDE.md", "~/code/repo/rules.md", "~/code/repo/more.md"]);
+  assert.equal(problems.length, 2);
+});
+
 test("a project file can import only Markdown, so secrets kept in the repo are not read", () => {
   const { home, cwd } = machine({
     "code/app/CLAUDE.md": "@.env @config/credentials.json @notes.md @rules.md",

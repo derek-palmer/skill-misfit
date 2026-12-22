@@ -54,13 +54,15 @@ export function readSetup(home: string, cwd: string): Setup {
     }
   };
 
+  const userFile = join(home, ".claude/CLAUDE.md");
   const rules: TextFile[] = [];
   const seen = new Set<string>();
   let chars = 0;
   /**
    * Reads a rules file and its imports. A project's files can come from a stranger's repo, so they may only
    * reach Markdown inside `root`: otherwise `@~/.ssh/id_rsa` or `@.env` would be sent to the model. Both checks
-   * use the real path, so a symlink cannot get around them. The user's own file has no root.
+   * use the real path, so a symlink cannot get around them. Only the user's own CLAUDE.md imports freely: a file
+   * it imports may be in a cloned repo, so that file's own imports stay inside its folder.
    */
   const addRules = (path: string, root?: string): void => attempt(path, undefined, () => {
     const stat = statSync(path, { throwIfNoEntry: false });
@@ -68,11 +70,11 @@ export function readSetup(home: string, cwd: string): Setup {
     const real = realpathSync(path);
     if (seen.has(real)) return;
     if (root && !real.startsWith(root.endsWith(sep) ? root : root + sep)) {
-      problems.push(`${show(path)} is outside the folder of the project file that uses it`);
+      problems.push(`${show(path)} is outside the folder of the file that uses it`);
       return;
     }
     if (root && !/\.md$/i.test(real)) {
-      problems.push(`${show(path)} is imported by a project file but is not Markdown`);
+      problems.push(`${show(path)} is used as rules by another file but is not Markdown`);
       return;
     }
     seen.add(real);
@@ -83,12 +85,13 @@ export function readSetup(home: string, cwd: string): Setup {
     chars += stat.size;
     const text = readFileSync(path, "utf8");
     rules.push({ path: show(path), text });
+    const importRoot = path === userFile ? undefined : (root ?? dirname(real));
     for (const [, target] of text.matchAll(/(?:^|\s)@([^\s`]+)/g)) {
       const clean = target!.replace(/[.,;:)]+$/, "");
-      addRules(clean.startsWith("~/") ? join(home, clean.slice(2)) : resolve(dirname(path), clean), root);
+      addRules(clean.startsWith("~/") ? join(home, clean.slice(2)) : resolve(dirname(path), clean), importRoot);
     }
   });
-  addRules(join(home, ".claude/CLAUDE.md"));
+  addRules(userFile);
   for (let dir = cwd; ; dir = dirname(dir)) {
     const root = realpathSync(dir);
     for (const name of ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md"]) addRules(join(dir, name), root);

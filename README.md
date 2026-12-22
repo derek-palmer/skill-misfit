@@ -47,8 +47,9 @@ Exit code: 0 nothing found, 1 something found, 2 the check did not finish.
 
 1. It reads the skill's Markdown, your `CLAUDE.md` and `AGENTS.md` files with their `@` imports, and the
    names of your skills, slash commands, subagents, hooks and MCP servers, including those from plugins.
-   Your own `~/.claude/CLAUDE.md` can import any file. A project's files can import only
-   Markdown from their own folder, so a cloned repo cannot send your keys or `.env` files to the model. The report says what was left out.
+   Your own `~/.claude/CLAUDE.md` can import any file. Every other file can import only Markdown
+   from its own folder, so a cloned repo cannot send your keys or `.env` files to the model.
+   The report says what was left out.
 2. It checks the metadata itself.
 3. It asks your own Claude Code to find the rest, with tools, MCP servers and customizations off.
    This uses your normal Claude Code plan or API account. If Claude Code reports that any tool was on,
