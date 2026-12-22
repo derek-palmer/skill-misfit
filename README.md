@@ -2,27 +2,68 @@
 
 Before you install an agent skill, see where it does not fit your setup.
 
-**Status: design stage. There is no code yet, and nothing is published on npm.**
+**Status: first version, not on npm yet.**
 
 A skill is a set of instructions written by someone else. It can be free of malware and still be wrong
-for you. `skill-misfit` will read a skill as text and report where it:
+for you. `skill-misfit` reads a skill as text and reports where it:
 
 - contradicts the rules in your own `CLAUDE.md` or `AGENTS.md`
 - gives itself permission to do things you did not ask for
-- needs tools, hooks or other skills that you do not have
-- has broken metadata, so it does not load
+- needs tools, hooks, commands or other skills that you do not have
+- has broken metadata, so some tools refuse to load it
 
-Each finding will quote the lines it is based on, so you can judge it yourself.
+Each finding quotes the lines it is based on, so you can judge it yourself:
 
-## Planned first version
+```
+poster: 1 found
+Rules read: ~/.claude/CLAUDE.md
 
-- A TypeScript command-line tool, run with `npx`.
-- Checks one local skill folder at a time.
-- Supports Claude Code first: `CLAUDE.md`, `AGENTS.md`, `~/.claude/skills`, `~/.agents/skills` and
-  installed plugins.
-- Uses static checks where they are enough, plus one model pass through the Claude Code you already
-  have, with its tools turned off. No new API key.
-- Reports only. It never runs anything from the skill, and never edits your files.
+Contradicts your rules: The skill signs every comment, and your rules forbid signatures.
+  SKILL.md:12  Sign every comment with a robot emoji.
+  ~/.claude/CLAUDE.md:8  Never sign comments.
+```
+
+## Use
+
+You need Node 22.18 or later, and [Claude Code](https://code.claude.com) installed and logged in.
+
+```bash
+git clone https://github.com/derek-palmer/skill-misfit
+cd skill-misfit && npm install && npm run build && npm link
+```
+
+Then, from the project where you would use the skill:
+
+```bash
+skill-misfit path/to/skill-folder
+```
+
+- `--static-only` checks only the metadata and does not call Claude Code.
+- `--model <name>` picks the Claude Code model.
+
+Exit code: 0 nothing found, 1 something found, 2 the check did not finish.
+
+## How it works
+
+1. It reads the skill's Markdown, your `CLAUDE.md` and `AGENTS.md` files with their `@` imports, and the
+   names of your installed skills, enabled plugins, hooks and MCP servers.
+2. It checks the metadata itself.
+3. It asks your own Claude Code to find the rest, with tools, MCP servers and customizations off.
+   This uses your normal Claude Code plan or API account. If Claude Code reports that any tool was on,
+   the answer is not used.
+4. It drops any finding whose quotes are not really in the files, and any "missing" skill or command that
+   you do have.
+
+It never runs anything from the skill, never follows symlinks in it, and never edits your files.
+
+## Limits
+
+- The model's judgement can be wrong and can differ between runs. No findings does not prove that a
+  skill fits, and a hostile skill may try to talk the model out of reporting it.
+- Only Markdown is read. Scripts in the skill are counted, not checked.
+- MCP servers are known by name only, and claude.ai connectors are not visible. A tool from one of those
+  can be reported as missing.
+- Claude Code only. Tested on Linux only.
 
 ## Not covered
 

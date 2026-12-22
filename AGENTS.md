@@ -1,7 +1,17 @@
 # AGENTS.md
 
 skill-misfit: a command-line tool that shows where an agent skill does not fit the setup it is going
-into. `README.md` describes the planned first version. There is no code yet.
+into. `README.md` describes what it does and its limits.
+
+| Path | What |
+| --- | --- |
+| `src/skill.ts` | Reads the skill folder, checks its metadata |
+| `src/setup.ts` | Reads the user's rules and the names of what is installed |
+| `src/model.ts` | The prompt, the isolated Claude Code call, and the checks on its answer |
+| `src/cli.ts` | Arguments and report |
+
+Run `npm test` and `npm run typecheck` before a pull request. Tests use a stand-in `claude`, so they do not
+show whether a prompt change works: for that, run the tool on real skills too.
 
 ## Settled decisions
 
@@ -10,6 +20,8 @@ into. `README.md` describes the planned first version. There is no code yet.
 - Claude Code only at first.
 - The model pass uses the user's installed Claude Code with built-in tools and MCP servers turned off.
   Each report names the model used.
+- The model proposes findings, including missing dependencies. Code then checks each quote against the files,
+  and each missing skill or command against the machine.
 - No skill-versus-skill overlap checks in the first version.
 - One skill folder at a time. Re-checking installed or updated skills comes later.
 - Findings quote their evidence. No single overall score.
