@@ -29,3 +29,7 @@ Each finding will quote the lines it is based on, so you can judge it yourself.
 - Duplicate skill names and shared trigger phrases: see
   [skill-doctor](https://github.com/xigua-wang/skill-doctor).
 - Security scanning: see [SkillVet](https://github.com/md1qamar/skillvet).
+
+## License
+
+[MIT](LICENSE)
