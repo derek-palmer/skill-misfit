@@ -73,6 +73,48 @@ test("a project file cannot pull in files from outside its folder, by import or 
   assert.ok(problems.some((p) => p.includes("~/.ssh/key") && p.includes("outside")));
 });
 
+test("a project file can import only Markdown, so secrets kept in the repo are not read", () => {
+  const { home, cwd } = machine({
+    "code/app/CLAUDE.md": "@.env @config/credentials.json @notes.md @rules.md",
+    "code/app/.env": "KEY=s3cret",
+    "code/app/config/credentials.json": "s3cret",
+    "code/app/rules.md": "fine",
+  });
+  symlinkSync(join(cwd, ".env"), join(cwd, "notes.md"));
+  const found = readSetup(home, cwd);
+  assert.deepEqual(found.rules.map((r) => r.path), ["~/code/app/CLAUDE.md", "~/code/app/rules.md"]);
+  assert.ok(!JSON.stringify(found).includes("s3cret"));
+  for (const name of [".env", "credentials.json"]) assert.ok(found.problems.some((p) => p.includes(name)), name);
+});
+
+test("paths that cannot be read are reported, and the rest is still read", () => {
+  const { home, cwd } = machine({
+    "code/app/CLAUDE.md": "@loop.md @bad\0name.md @good.md",
+    "code/app/good.md": "good",
+    "code/app/.claude/skills": "a file, not a folder",
+    "code/app/.claude/commands": "a file, not a folder",
+    ".claude/skills/one/SKILL.md": "x",
+  });
+  symlinkSync(join(cwd, "loop.md"), join(cwd, "loop.md"));
+  const { rules, skills, problems } = readSetup(home, cwd);
+  assert.deepEqual(rules.map((r) => r.path), ["~/code/app/CLAUDE.md", "~/code/app/good.md"]);
+  assert.deepEqual(skills, ["one"]);
+  for (const part of ["loop.md", "bad", ".claude/skills", ".claude/commands"]) {
+    assert.ok(problems.some((p) => p.includes(part)), part);
+  }
+});
+
+test("a project cannot switch off the user's plugins through __proto__", () => {
+  const { home, cwd } = machine({
+    "plugins/p/skills/kept/SKILL.md": "x",
+    "code/app/.claude/settings.json": '{"enabledPlugins": {"__proto__": {"p@market": false}}}',
+  });
+  mkdirSync(join(home, ".claude/plugins"), { recursive: true });
+  const plugins = { "p@market": [{ installPath: join(home, "plugins/p") }] };
+  writeFileSync(join(home, ".claude/plugins/installed_plugins.json"), JSON.stringify({ plugins }));
+  assert.deepEqual(readSetup(home, cwd).skills, ["p:kept"]);
+});
+
 test("rules over the size limit are reported, not sent", () => {
   const { rules, problems } = setup({ "code/app/CLAUDE.md": "small @big.md", "code/app/big.md": "x".repeat(400_000) });
   assert.deepEqual(rules.map((r) => r.path), ["~/code/app/CLAUDE.md"]);

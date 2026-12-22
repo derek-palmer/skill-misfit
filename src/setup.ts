@@ -44,20 +44,35 @@ export function readSetup(home: string, cwd: string): Setup {
     return {};
   };
 
+  /** Runs a read. A path that cannot be read is a problem, not a crash: a stranger's repo can hold odd ones. */
+  const attempt = <T>(path: string, fallback: T, read: () => T): T => {
+    try {
+      return read();
+    } catch {
+      problems.push(`${show(path)} could not be read`);
+      return fallback;
+    }
+  };
+
   const rules: TextFile[] = [];
   const seen = new Set<string>();
   let chars = 0;
   /**
    * Reads a rules file and its imports. A project's files can come from a stranger's repo, so they may only
-   * reach inside `root`: otherwise `@~/.ssh/id_rsa` would be sent to the model. The user's own file has no root.
+   * reach Markdown inside `root`: otherwise `@~/.ssh/id_rsa` or `@.env` would be sent to the model. Both checks
+   * use the real path, so a symlink cannot get around them. The user's own file has no root.
    */
-  const addRules = (path: string, root?: string): void => {
+  const addRules = (path: string, root?: string): void => attempt(path, undefined, () => {
     const stat = statSync(path, { throwIfNoEntry: false });
     if (!stat?.isFile()) return;
     const real = realpathSync(path);
     if (seen.has(real)) return;
     if (root && !real.startsWith(root.endsWith(sep) ? root : root + sep)) {
       problems.push(`${show(path)} is outside the folder of the project file that uses it`);
+      return;
+    }
+    if (root && !/\.md$/i.test(real)) {
+      problems.push(`${show(path)} is imported by a project file but is not Markdown`);
       return;
     }
     seen.add(real);
@@ -72,7 +87,7 @@ export function readSetup(home: string, cwd: string): Setup {
       const clean = target!.replace(/[.,;:)]+$/, "");
       addRules(clean.startsWith("~/") ? join(home, clean.slice(2)) : resolve(dirname(path), clean), root);
     }
-  };
+  });
   addRules(join(home, ".claude/CLAUDE.md"));
   for (let dir = cwd; ; dir = dirname(dir)) {
     const root = realpathSync(dir);
@@ -81,11 +96,13 @@ export function readSetup(home: string, cwd: string): Setup {
   }
 
   const skillsIn = (dir: string): string[] =>
-    existsSync(dir) ? readdirSync(dir).filter((name) => existsSync(join(dir, name, "SKILL.md"))) : [];
+    existsSync(dir)
+      ? attempt(dir, [], () => readdirSync(dir).filter((name) => existsSync(join(dir, name, "SKILL.md"))))
+      : [];
   // ponytail: names come from file names. Read each file's frontmatter if agents named differently matter.
   const markdownIn = (dir: string): string[] =>
     existsSync(dir)
-      ? walk(dir)
+      ? attempt(dir, [], () => walk(dir))
           .filter(({ path }) => path.endsWith(".md"))
           .map(({ path }) => path.slice(0, -3).replaceAll("/", ":"))
       : [];
@@ -101,7 +118,8 @@ export function readSetup(home: string, cwd: string): Setup {
   addFolder(join(cwd, ".claude"));
 
   const hooks: string[] = [];
-  const enabled: Json = {};
+  // No prototype, so a "__proto__" key in a project's settings is only a key.
+  const enabled: Json = Object.create(null);
   const settingsFiles = [
     join(home, ".claude/settings.json"),
     join(cwd, ".claude/settings.json"),
