@@ -13,8 +13,8 @@ would use the skill. It never runs the skill and never changes your files.
   --static-only   Check only the metadata. Does not call Claude Code.
   --model <name>  The Claude Code model to use.
 
-The skill's Markdown, your CLAUDE.md and AGENTS.md files, and the names of your skills, hooks and MCP
-servers go to the model through your own Claude Code login.
+The skill's Markdown, your CLAUDE.md and AGENTS.md files, and the names of your skills, commands,
+subagents, hooks and MCP servers go to the model through your own Claude Code login.
 
 Exit code: 0 nothing found, 1 something found, 2 the check did not finish.`;
 
@@ -26,7 +26,8 @@ const TITLES: Record<Finding["type"], string> = {
 };
 
 // Skill and model text is untrusted: control and text-direction characters could rewrite the terminal.
-const print = (line: string) => console.log(line.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ""));
+const clean = (line: string) => line.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, " ");
+const print = (line: string) => console.log(clean(line));
 
 function main(): number {
   const { values, positionals } = parseArgs({
@@ -57,7 +58,7 @@ function main(): number {
       const { findings: verified, dropped } = verify(answer.claims, skill, setup);
       findings.push(...verified);
       notes.push(`Rules, permissions and dependencies were judged by ${answer.model}. Another run can differ.`);
-      if (dropped > 0) notes.push(`Model findings left out because a quote was not in the files: ${dropped}.`);
+      if (dropped > 0) notes.push(`Model findings left out because they were malformed or quoted text that is not in the files: ${dropped}.`);
     } catch (error) {
       failure = (error as Error).message;
       notes.push("Rules, permissions and dependencies were not checked, because the model pass failed.");
@@ -82,6 +83,6 @@ function main(): number {
 try {
   process.exitCode = main();
 } catch (error) {
-  console.error((error as Error).message);
+  for (const line of (error as Error).message.split("\n")) console.error(clean(line));
   process.exitCode = 2;
 }

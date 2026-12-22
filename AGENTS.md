@@ -21,7 +21,7 @@ show whether a prompt change works: for that, run the tool on real skills too.
 - The model pass uses the user's installed Claude Code with built-in tools and MCP servers turned off.
   Each report names the model used.
 - The model proposes findings, including missing dependencies. Code then checks each quote against the files,
-  and each missing skill or command against the machine.
+  and each missing skill, command or subagent against the machine.
 - No skill-versus-skill overlap checks in the first version.
 - One skill folder at a time. Re-checking installed or updated skills comes later.
 - Findings quote their evidence. No single overall score.

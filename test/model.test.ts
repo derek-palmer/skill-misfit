@@ -18,6 +18,8 @@ const skill: Skill = {
 const setup: Setup = {
   rules: [{ path: "~/.claude/CLAUDE.md", text: "# Rules\nNever sign comments.\n" }],
   skills: ["other-skill", "pack:packed"],
+  commands: ["deploy"],
+  agents: ["pack:reviewer"],
   mcpServers: ["files"],
   hooks: ["Stop (plugin x)"],
   problems: [],
@@ -57,6 +59,15 @@ test("a claim with an invented or empty quote is dropped and counted", () => {
   assert.deepEqual(verify(claims, skill, setup), { findings: [], dropped: 4 });
 });
 
+test("a malformed claim is dropped and counted, and the good ones survive", () => {
+  const { skillQuote, ...noQuote } = claim({});
+  const { needsName, ...noName } = claim({ type: "missing-dependency", needsKind: "skill" });
+  const malformed = [null, "text", noQuote, noName, { ...claim({}), type: "something-new" }];
+  const { findings, dropped } = verify([...malformed, claim({})], skill, setup);
+  assert.equal(findings.length, 1);
+  assert.equal(dropped, 5);
+});
+
 test("a permission claim needs only the skill's quote", () => {
   const { findings } = verify([claim({ type: "grants-permission", ruleQuote: "" })], skill, setup);
   assert.equal(findings[0]?.evidence.length, 1);
@@ -66,9 +77,11 @@ test("a dependency is reported only when it is really absent", () => {
   const needs = (needsKind: Claim["needsKind"], needsName: string) =>
     claim({ type: "missing-dependency", skillQuote: "Then run `/other-skill`.", ruleQuote: "", needsKind, needsName });
   const present = [needs("skill", "/other-skill"), needs("skill", "packed"), needs("command", "node"), needs("skill", "poster")];
+  present.push(needs("skill", "/deploy"), needs("command", "/deploy"), needs("agent", "reviewer"));
   assert.deepEqual(verify(present, skill, setup), { findings: [], dropped: 0 });
   const absent = [needs("skill", "gone"), needs("command", "no-such-command-here"), needs("tool", "x_tool"), needs("hook", "Stop")];
-  assert.equal(verify(absent, skill, setup).findings.length, 4);
+  absent.push(needs("command", "deploy"), needs("agent", "gone"));
+  assert.equal(verify(absent, skill, setup).findings.length, 6);
 });
 
 test("the prompt fences untrusted text with a marker the skill cannot predict", () => {
@@ -76,7 +89,7 @@ test("the prompt fences untrusted text with a marker the skill cannot predict", 
   const [first, second] = [buildPrompt(skill, setup), buildPrompt(skill, setup)];
   assert.ok(marker(first));
   assert.notEqual(marker(first), marker(second));
-  for (const text of ["Use the frobnicate command.", "Never sign comments.", "pack:packed", "files", "Stop (plugin x)"]) {
+  for (const text of ["Use the frobnicate command.", "Never sign comments.", "pack:packed", "deploy", "pack:reviewer", "files", "Stop (plugin x)"]) {
     assert.ok(first.includes(text), text);
   }
 });

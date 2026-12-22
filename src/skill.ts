@@ -14,11 +14,11 @@ export type TextFile = { path: string; text: string };
 
 export type Skill = { name: string; files: TextFile[]; notRead: string[] };
 
-// About 100,000 tokens, so the skill and the user's rules fit in one model request.
-const MAX_CHARS = 400_000;
+// The limit for the skill, and again for the user's rules. About 100,000 tokens each, so both fit in one request.
+export const MAX_CHARS = 400_000;
 
 /** Lists everything under dir. readdir's own recursive mode follows symlinked folders, so it is not used. */
-function walk(dir: string, prefix = ""): { path: string; readable: boolean }[] {
+export function walk(dir: string, prefix = ""): { path: string; readable: boolean }[] {
   return readdirSync(join(dir, prefix), { withFileTypes: true }).flatMap((entry) => {
     const path = prefix + entry.name;
     return entry.isDirectory() ? walk(dir, `${path}/`) : [{ path, readable: entry.isFile() }];

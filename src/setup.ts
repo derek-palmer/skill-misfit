@@ -1,57 +1,104 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import type { TextFile } from "./skill.ts";
+import { dirname, join, resolve, sep } from "node:path";
+import { MAX_CHARS, walk, type TextFile } from "./skill.ts";
 
-/** What the skill is checked against. MCP servers and hooks are names only: their config can hold secrets. */
+/** What the skill is checked against. Everything but the rules is names only: that config can hold secrets. */
 export type Setup = {
   rules: TextFile[];
   skills: string[];
+  commands: string[];
+  agents: string[];
   mcpServers: string[];
   hooks: string[];
+  /** Things that were not used, each worded to be followed by "so it was not used". */
   problems: string[];
 };
 
-type Json = Record<string, any>;
+type Json = Record<string, unknown>;
+
+const isObject = (value: unknown): value is Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function readSetup(home: string, cwd: string): Setup {
   const problems: string[] = [];
   const show = (path: string) => (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
 
+  /** The object at config[key]. A missing key is empty; any other type is a problem. */
+  const section = (config: Json, key: string, path: string): Json => {
+    const value = config[key];
+    if (isObject(value)) return value;
+    if (value !== undefined) problems.push(`"${key}" in ${show(path)} is not an object`);
+    return {};
+  };
+
   const readJson = (path: string): Json => {
     if (!existsSync(path)) return {};
     try {
-      return JSON.parse(readFileSync(path, "utf8")) ?? {};
+      const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (isObject(value)) return value;
+      problems.push(`${show(path)} is not a JSON object`);
     } catch {
       // The parser's own message quotes the file, which can hold secrets.
       problems.push(`${show(path)} is not valid JSON`);
-      return {};
     }
+    return {};
   };
 
   const rules: TextFile[] = [];
   const seen = new Set<string>();
-  const addRules = (path: string): void => {
-    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return;
+  let chars = 0;
+  /**
+   * Reads a rules file and its imports. A project's files can come from a stranger's repo, so they may only
+   * reach inside `root`: otherwise `@~/.ssh/id_rsa` would be sent to the model. The user's own file has no root.
+   */
+  const addRules = (path: string, root?: string): void => {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return;
     const real = realpathSync(path);
     if (seen.has(real)) return;
+    if (root && !real.startsWith(root.endsWith(sep) ? root : root + sep)) {
+      problems.push(`${show(path)} is outside the folder of the project file that uses it`);
+      return;
+    }
     seen.add(real);
+    if (chars + stat.size > MAX_CHARS) {
+      problems.push(`${show(path)} takes your rules over the size limit`);
+      return;
+    }
+    chars += stat.size;
     const text = readFileSync(path, "utf8");
     rules.push({ path: show(path), text });
     for (const [, target] of text.matchAll(/(?:^|\s)@([^\s`]+)/g)) {
       const clean = target!.replace(/[.,;:)]+$/, "");
-      addRules(clean.startsWith("~/") ? join(home, clean.slice(2)) : resolve(dirname(path), clean));
+      addRules(clean.startsWith("~/") ? join(home, clean.slice(2)) : resolve(dirname(path), clean), root);
     }
   };
   addRules(join(home, ".claude/CLAUDE.md"));
   for (let dir = cwd; ; dir = dirname(dir)) {
-    for (const name of ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md"]) addRules(join(dir, name));
+    const root = realpathSync(dir);
+    for (const name of ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md"]) addRules(join(dir, name), root);
     if (dir === dirname(dir)) break;
   }
 
   const skillsIn = (dir: string): string[] =>
     existsSync(dir) ? readdirSync(dir).filter((name) => existsSync(join(dir, name, "SKILL.md"))) : [];
-  const skills = [".claude/skills", ".agents/skills"].flatMap((path) => skillsIn(join(home, path)));
-  skills.push(...skillsIn(join(cwd, ".claude/skills")));
+  // ponytail: names come from file names. Read each file's frontmatter if agents named differently matter.
+  const markdownIn = (dir: string): string[] =>
+    existsSync(dir)
+      ? walk(dir)
+          .filter(({ path }) => path.endsWith(".md"))
+          .map(({ path }) => path.slice(0, -3).replaceAll("/", ":"))
+      : [];
+  const skills = skillsIn(join(home, ".agents/skills"));
+  const commands: string[] = [];
+  const agents: string[] = [];
+  const addFolder = (dir: string, prefix = ""): void => {
+    skills.push(...skillsIn(join(dir, "skills")).map((name) => prefix + name));
+    commands.push(...markdownIn(join(dir, "commands")).map((name) => prefix + name));
+    agents.push(...markdownIn(join(dir, "agents")).map((name) => prefix + name));
+  };
+  addFolder(join(home, ".claude"));
+  addFolder(join(cwd, ".claude"));
 
   const hooks: string[] = [];
   const enabled: Json = {};
@@ -62,28 +109,43 @@ export function readSetup(home: string, cwd: string): Setup {
   ];
   for (const path of new Set(settingsFiles)) {
     const settings = readJson(path);
-    Object.assign(enabled, settings.enabledPlugins);
-    hooks.push(...Object.keys(settings.hooks ?? {}).map((event) => `${event} (${show(path)})`));
+    Object.assign(enabled, section(settings, "enabledPlugins", path));
+    hooks.push(...Object.keys(section(settings, "hooks", path)).map((event) => `${event} (${show(path)})`));
   }
 
-  const userConfig = readJson(join(home, ".claude.json"));
-  const mcpServers = [userConfig, userConfig.projects?.[cwd], readJson(join(cwd, ".mcp.json"))].flatMap((config) =>
-    Object.keys(config?.mcpServers ?? {}),
-  );
+  const userPath = join(home, ".claude.json");
+  const userConfig = readJson(userPath);
+  const projectConfig = section(section(userConfig, "projects", userPath), cwd, userPath);
+  const mcpServers = [userConfig, projectConfig].flatMap((config) => Object.keys(section(config, "mcpServers", userPath)));
+  const addServers = (path: string) => mcpServers.push(...Object.keys(section(readJson(path), "mcpServers", path)));
+  addServers(join(cwd, ".mcp.json"));
 
   // ponytail: only a plugin's default folders are read. Read plugin.json too if custom paths turn out to matter.
-  const plugins: Json = readJson(join(home, ".claude/plugins/installed_plugins.json")).plugins ?? {};
-  for (const [id, installs] of Object.entries(plugins)) {
+  const pluginsPath = join(home, ".claude/plugins/installed_plugins.json");
+  for (const [id, installs] of Object.entries(section(readJson(pluginsPath), "plugins", pluginsPath))) {
     if (enabled[id] === false) continue;
     const name = id.split("@")[0];
-    for (const { installPath } of installs as { installPath: string }[]) {
-      skills.push(...skillsIn(join(installPath, "skills")).map((skill) => `${name}:${skill}`));
-      const pluginHooks = Object.keys(readJson(join(installPath, "hooks/hooks.json")).hooks ?? {});
-      hooks.push(...pluginHooks.map((event) => `${event} (plugin ${name})`));
-      mcpServers.push(...Object.keys(readJson(join(installPath, ".mcp.json")).mcpServers ?? {}));
+    for (const install of Array.isArray(installs) ? installs : [installs]) {
+      if (!isObject(install) || typeof install.installPath !== "string") {
+        problems.push(`The entry for plugin ${id} in ${show(pluginsPath)} has no install path`);
+        continue;
+      }
+      const dir = install.installPath;
+      addFolder(dir, `${name}:`);
+      addServers(join(dir, ".mcp.json"));
+      const hooksPath = join(dir, "hooks/hooks.json");
+      hooks.push(...Object.keys(section(readJson(hooksPath), "hooks", hooksPath)).map((event) => `${event} (plugin ${name})`));
     }
   }
 
   const unique = (names: string[]) => [...new Set(names)].sort();
-  return { rules, skills: unique(skills), mcpServers: unique(mcpServers), hooks: unique(hooks), problems };
+  return {
+    rules,
+    skills: unique(skills),
+    commands: unique(commands),
+    agents: unique(agents),
+    mcpServers: unique(mcpServers),
+    hooks: unique(hooks),
+    problems: [...new Set(problems)],
+  };
 }

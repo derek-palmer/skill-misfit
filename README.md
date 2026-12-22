@@ -9,7 +9,7 @@ for you. `skill-misfit` reads a skill as text and reports where it:
 
 - contradicts the rules in your own `CLAUDE.md` or `AGENTS.md`
 - gives itself permission to do things you did not ask for
-- needs tools, hooks, commands or other skills that you do not have
+- needs tools, hooks, commands, subagents or other skills that you do not have
 - has broken metadata, so some tools refuse to load it
 
 Each finding quotes the lines it is based on, so you can judge it yourself:
@@ -46,13 +46,15 @@ Exit code: 0 nothing found, 1 something found, 2 the check did not finish.
 ## How it works
 
 1. It reads the skill's Markdown, your `CLAUDE.md` and `AGENTS.md` files with their `@` imports, and the
-   names of your installed skills, enabled plugins, hooks and MCP servers.
+   names of your skills, slash commands, subagents, hooks and MCP servers, including those from plugins.
+   Your own `~/.claude/CLAUDE.md` can import any file. A project's files can import only from their own
+   folder, so a cloned repo cannot send your private files to the model. The report says what was left out.
 2. It checks the metadata itself.
 3. It asks your own Claude Code to find the rest, with tools, MCP servers and customizations off.
    This uses your normal Claude Code plan or API account. If Claude Code reports that any tool was on,
    the answer is not used.
-4. It drops any finding whose quotes are not really in the files, and any "missing" skill or command that
-   you do have.
+4. It drops any finding whose quotes are not really in the files, and any "missing" skill, command
+   or subagent that you do have.
 
 It never runs anything from the skill, never follows symlinks in it, and never edits your files.
 

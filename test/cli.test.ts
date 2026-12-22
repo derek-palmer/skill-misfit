@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 const cli = resolve("src/cli.ts");
 
-function run(args: string[], { skill = "", answer }: { skill?: string; answer?: object } = {}) {
+function run(args: string[], { skill = "", answer, error }: { skill?: string; answer?: object; error?: string } = {}) {
   const home = mkdtempSync(join(tmpdir(), "misfit-"));
   const bin = join(home, "bin");
   mkdirSync(join(home, ".claude"), { recursive: true });
@@ -20,7 +20,8 @@ function run(args: string[], { skill = "", answer }: { skill?: string; answer?: 
     { type: "result", subtype: "success", is_error: false, structured_output: answer },
   ];
   writeFileSync(join(home, "out"), events.map((e) => JSON.stringify(e)).join("\n"));
-  writeFileSync(join(bin, "claude"), answer ? `#!/bin/sh\ncat > /dev/null\ncat "${home}/out"\n` : "#!/bin/sh\necho called >&2\nexit 1\n");
+  writeFileSync(join(bin, "claude"), answer ? `#!/bin/sh\ncat > /dev/null\ncat "${home}/out"\n` : `#!/bin/sh\ncat "${home}/error" >&2\nexit 1\n`);
+  writeFileSync(join(home, "error"), error ?? "called");
   chmodSync(join(bin, "claude"), 0o755);
   const env = { ...process.env, HOME: home, PATH: bin + delimiter + process.env.PATH };
   const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...args], { cwd: home, env, encoding: "utf8" });
@@ -54,6 +55,13 @@ test("a very long quoted line is shortened", () => {
   const { stdout } = run(["demo", "--static-only"], { skill: `---\nname: demo\ndescription: a: ${"x".repeat(5000)}\n---\n` });
   assert.match(stdout, /SKILL\.md:3  description: a: x+…/);
   assert.ok(stdout.length < 1500);
+});
+
+test("control characters in an error from claude never reach the terminal", () => {
+  const { status, stderr } = run(["demo"], { skill: good, error: "bad\u001b[2J\u202e thing" });
+  assert.equal(status, 2);
+  assert.match(stderr, /bad.*thing/);
+  assert.doesNotMatch(stderr, /[\u001b\u202e]/);
 });
 
 test("a skill that fits exits 0", () => {

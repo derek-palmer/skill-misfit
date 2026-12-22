@@ -6,13 +6,16 @@ import { delimiter, join } from "node:path";
 import type { Setup } from "./setup.ts";
 import type { Evidence, Finding, Skill, TextFile } from "./skill.ts";
 
+const TYPES = ["contradicts-rule", "grants-permission", "missing-dependency"] as const;
+const NEEDS = ["", "skill", "command", "tool", "hook", "agent"] as const;
+
 /** What the model says. Nothing here is trusted until verify() has checked it. */
 export type Claim = {
-  type: "contradicts-rule" | "grants-permission" | "missing-dependency";
+  type: (typeof TYPES)[number];
   message: string;
   skillQuote: string;
   ruleQuote: string;
-  needsKind: "" | "skill" | "command" | "tool" | "hook";
+  needsKind: (typeof NEEDS)[number];
   needsName: string;
 };
 
@@ -25,11 +28,11 @@ const SCHEMA = {
       items: {
         type: "object",
         properties: {
-          type: { enum: ["contradicts-rule", "grants-permission", "missing-dependency"] },
+          type: { enum: TYPES },
           message: text,
           skillQuote: text,
           ruleQuote: text,
-          needsKind: { enum: ["", "skill", "command", "tool", "hook"] },
+          needsKind: { enum: NEEDS },
           needsName: text,
         },
         required: ["type", "message", "skillQuote", "ruleQuote", "needsKind", "needsName"],
@@ -55,7 +58,7 @@ Report only these problems:
   it without asking, when the action is hard to undo or visible to other people (for example force-pushing,
   deleting, publishing, or closing or commenting on someone's PR). Doing exactly what the user asked for is
   not a problem, and neither is a skill that asks first.
-- missing-dependency: a step of the skill needs a skill, shell command, tool or hook that the user does not
+- missing-dependency: a step of the skill needs a skill, shell command, tool, hook or subagent that the user does not
   have and that the skill does not include or tell the user how to install. Claude Code's built-in tools are
   always there. Skip things the skill only mentions as an example or an alternative. A step that calls a named
   tool of another product counts even if the skill limits it to that product; then say in the message that the
@@ -83,6 +86,8 @@ export function buildPrompt(skill: Skill, setup: Setup): string {
     "The user's rules:",
     ...setup.rules.map((file) => block("user-rules", file)),
     `Installed skills: ${list(setup.skills)}`,
+    `Slash commands: ${list(setup.commands)}`,
+    `Subagents: ${list(setup.agents)}`,
     `MCP servers (each provides its own tools): ${list(setup.mcpServers)}`,
     `Hooks: ${list(setup.hooks)}`,
   ].join("\n\n");
@@ -92,7 +97,7 @@ export function buildPrompt(skill: Skill, setup: Setup): string {
 export function askClaude(
   prompt: string,
   { model, env = process.env }: { model?: string; env?: NodeJS.ProcessEnv } = {},
-): { claims: Claim[]; model: string } {
+): { claims: unknown[]; model: string } {
   const cwd = mkdtempSync(join(tmpdir(), "skill-misfit-"));
   const args = ["-p", "--tools", "", "--strict-mcp-config", "--safe-mode", "--no-session-persistence"];
   args.push("--system-prompt", SYSTEM, "--json-schema", JSON.stringify(SCHEMA));
@@ -126,11 +131,26 @@ export function askClaude(
   return { claims: result.structured_output.findings, model: init.model };
 }
 
+function isClaim(value: unknown): value is Claim {
+  const claim = value as Claim | null;
+  return (
+    typeof claim === "object" &&
+    claim !== null &&
+    TYPES.includes(claim.type) &&
+    NEEDS.includes(claim.needsKind) &&
+    [claim.message, claim.skillQuote, claim.ruleQuote, claim.needsName].every((field) => typeof field === "string")
+  );
+}
+
 /** Keeps only claims whose quotes exist and whose missing dependency is really missing. */
-export function verify(claims: Claim[], skill: Skill, setup: Setup): { findings: Finding[]; dropped: number } {
+export function verify(claims: unknown[], skill: Skill, setup: Setup): { findings: Finding[]; dropped: number } {
   const findings: Finding[] = [];
   let dropped = 0;
   for (const claim of claims) {
+    if (!isClaim(claim)) {
+      dropped++;
+      continue;
+    }
     if (claim.type === "missing-dependency" && isPresent(claim, skill, setup)) continue;
     const evidence = [locate(claim.skillQuote, skill.files)];
     if (claim.type === "contradicts-rule") evidence.push(locate(claim.ruleQuote, setup.rules));
@@ -153,9 +173,12 @@ function locate(quote: string, files: TextFile[]): Evidence | null {
 
 function isPresent({ needsKind, needsName }: Claim, skill: Skill, setup: Setup): boolean {
   const name = needsName.trim().replace(/^[/$]/, "");
-  if (needsKind === "skill") {
-    return [skill.name, ...setup.skills].some((installed) => installed === name || installed.endsWith(`:${name}`));
+  const among = (names: string[]) => names.some((installed) => installed === name || installed.endsWith(`:${name}`));
+  // "/deploy" can be a skill or a slash command, whichever the model calls it.
+  if (needsKind === "skill" || (needsKind === "command" && needsName.trim().startsWith("/"))) {
+    return among([skill.name, ...setup.skills, ...setup.commands]);
   }
+  if (needsKind === "agent") return among(setup.agents);
   if (needsKind === "command" && /^[\w.+-]+$/.test(name)) {
     return (process.env.PATH ?? "").split(delimiter).some((dir) => {
       try {

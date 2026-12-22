@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -24,7 +24,15 @@ const setup = (files: Record<string, string | object>) => {
 };
 
 test("an empty machine gives an empty setup", () => {
-  assert.deepEqual(setup({}), { rules: [], skills: [], mcpServers: [], hooks: [], problems: [] });
+  assert.deepEqual(setup({}), {
+    rules: [],
+    skills: [],
+    commands: [],
+    agents: [],
+    mcpServers: [],
+    hooks: [],
+    problems: [],
+  });
 });
 
 test("rules come from the user file, the project and its parent folders, each once", () => {
@@ -42,10 +50,71 @@ test("rules come from the user file, the project and its parent folders, each on
 test("imported files are read, and an import loop ends", () => {
   const { rules } = setup({
     "code/app/CLAUDE.md": "Follow @docs/rules.md and mail me@example.com",
-    "code/app/docs/rules.md": "imported @../CLAUDE.md @~/shared.md @missing.md",
-    "shared.md": "shared",
+    "code/app/docs/rules.md": "imported @../CLAUDE.md @missing.md",
   });
-  assert.deepEqual(rules.map((r) => r.path), ["~/code/app/CLAUDE.md", "~/code/app/docs/rules.md", "~/shared.md"]);
+  assert.deepEqual(rules.map((r) => r.path), ["~/code/app/CLAUDE.md", "~/code/app/docs/rules.md"]);
+});
+
+test("the user's own file can import from anywhere", () => {
+  const { rules } = setup({ ".claude/CLAUDE.md": "@~/shared.md", "shared.md": "shared @~/more.md", "more.md": "more" });
+  assert.deepEqual(rules.map((r) => r.path), ["~/.claude/CLAUDE.md", "~/shared.md", "~/more.md"]);
+});
+
+test("a project file cannot pull in files from outside its folder, by import or by symlink", () => {
+  const { home, cwd } = machine({
+    ".ssh/key": "private",
+    "code/app/CLAUDE.md": "@~/.ssh/key @../../.ssh/key @link.md @inside.md",
+    "code/app/inside.md": "@../../.ssh/key",
+  });
+  symlinkSync(join(home, ".ssh/key"), join(cwd, "link.md"));
+  symlinkSync(join(home, ".ssh/key"), join(cwd, "AGENTS.md"));
+  const { rules, problems } = readSetup(home, cwd);
+  assert.deepEqual(rules.map((r) => r.path), ["~/code/app/CLAUDE.md", "~/code/app/inside.md"]);
+  assert.ok(problems.some((p) => p.includes("~/.ssh/key") && p.includes("outside")));
+});
+
+test("rules over the size limit are reported, not sent", () => {
+  const { rules, problems } = setup({ "code/app/CLAUDE.md": "small @big.md", "code/app/big.md": "x".repeat(400_000) });
+  assert.deepEqual(rules.map((r) => r.path), ["~/code/app/CLAUDE.md"]);
+  assert.match(problems[0]!, /big\.md.*size limit/);
+});
+
+test("slash commands and subagents are listed, from the user, project and plugins", () => {
+  const { home, cwd } = machine({
+    ".claude/commands/deploy.md": "x",
+    ".claude/commands/git/tidy.md": "x",
+    ".claude/agents/reviewer.md": "x",
+    "code/app/.claude/commands/ship.md": "x",
+    "code/app/.claude/agents/tester.md": "x",
+    "plugins/p/commands/go.md": "x",
+    "plugins/p/agents/helper.md": "x",
+  });
+  mkdirSync(join(home, ".claude/plugins"), { recursive: true });
+  const plugins = { "p@market": [{ installPath: join(home, "plugins/p") }] };
+  writeFileSync(join(home, ".claude/plugins/installed_plugins.json"), JSON.stringify({ plugins }));
+  const found = readSetup(home, cwd);
+  assert.deepEqual(found.commands, ["deploy", "git:tidy", "p:go", "ship"]);
+  assert.deepEqual(found.agents, ["p:helper", "reviewer", "tester"]);
+});
+
+test("a symlinked folder among the commands is not walked", () => {
+  const { home, cwd } = machine({ "code/app/.claude/commands/ship.md": "x", "private/diary.md": "x" });
+  symlinkSync(join(home, "private"), join(cwd, ".claude/commands/link"));
+  assert.deepEqual(readSetup(home, cwd).commands, ["ship"]);
+});
+
+test("valid JSON of the wrong shape is reported and skipped, and the rest is still read", () => {
+  const found = setup({
+    ".claude/settings.json": { hooks: "text", enabledPlugins: "text" },
+    ".claude/plugins/installed_plugins.json": { plugins: { "a@m": "text", "b@m": [null, { installPath: 5 }] } },
+    ".claude.json": { mcpServers: { good: {} }, projects: [] },
+    "code/app/.mcp.json": "[]",
+  });
+  assert.deepEqual(found.hooks, []);
+  assert.deepEqual(found.mcpServers, ["good"]);
+  for (const part of ["hooks", "enabledPlugins", "a@m", "b@m", "projects", ".mcp.json"]) {
+    assert.ok(found.problems.some((p) => p.includes(part)), part);
+  }
 });
 
 test("skills come from the user, agents and project folders", () => {
