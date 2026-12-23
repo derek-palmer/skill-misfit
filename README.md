@@ -1,4 +1,6 @@
-# skill-misfit
+<a id="top"></a>
+
+# ![Skill-Misfit](docs/assets/Skill-Misfit-Banner.svg)
 
 Before you install an agent skill, see where it does not fit your setup.
 
@@ -80,3 +82,5 @@ It never runs anything from the skill, never follows symlinks in it, and never e
 ## License
 
 [MIT](LICENSE)
+
+<p align="center"><a href="#top"><img src="docs/assets/Skill-Misfit-Icon.svg" width="56" alt="Back to top"></a></p>
