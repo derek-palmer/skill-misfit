@@ -10,7 +10,7 @@ into. `README.md` describes what it does and its limits.
 | `src/model.ts` | The prompt, the isolated Claude Code call, and the checks on its answer |
 | `src/cli.ts` | Arguments and report |
 
-Run `npm test` and `npm run typecheck` before a pull request. Tests use a stand-in `claude`, so they do not
+Run `npm test` and `npm run typecheck` before a pull request. CI runs both on Linux, macOS and Windows. Tests use a stand-in `claude`, so they do not
 show whether a prompt change works: for that, run the tool on real skills too.
 
 ## Settled decisions

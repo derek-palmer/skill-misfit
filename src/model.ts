@@ -180,14 +180,18 @@ function isPresent({ needsKind, needsName }: Claim, skill: Skill, setup: Setup):
   }
   if (needsKind === "agent") return among(setup.agents);
   if (needsKind === "command" && /^[\w.+-]+$/.test(name)) {
-    return (process.env.PATH ?? "").split(delimiter).some((dir) => {
-      try {
-        accessSync(join(dir, name), constants.X_OK);
-        return true;
-      } catch {
-        return false;
-      }
-    });
+    // On Windows "node" is found as node.exe: PATHEXT lists the endings a command can leave out.
+    const endings = process.platform === "win32" ? ["", ...(process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";")] : [""];
+    return (process.env.PATH ?? "").split(delimiter).some((dir) =>
+      endings.some((ending) => {
+        try {
+          accessSync(join(dir, name + ending), constants.X_OK);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+    );
   }
   return false;
 }
