@@ -67,7 +67,9 @@ It never runs anything from the skill, never follows symlinks in it, and never e
 - Only Markdown is read. Scripts in the skill are counted, not checked.
 - MCP servers are known by name only, and claude.ai connectors are not visible. A tool from one of those
   can be reported as missing.
-- Claude Code only. Tested on Linux only.
+- Claude Code only. Real use has been on Linux only. The tests also run on macOS and Windows, but the ones for
+  the Claude Code call do not run on Windows.
+- On Windows, the `claude` command must be a `claude.exe`. A `claude.cmd` from an npm install is not found.
 
 ## Not covered
 

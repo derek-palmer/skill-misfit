@@ -94,6 +94,9 @@ test("the prompt fences untrusted text with a marker the skill cannot predict", 
   }
 });
 
+// The stand-in claude is a shell script, which Windows cannot start by name.
+const standIn = { skip: process.platform === "win32" && "needs a shell script as the stand-in claude" };
+
 /** Puts a stand-in `claude` first on PATH that records its arguments and prints the given events. */
 function fakeClaude(events: object[], exitCode = 0) {
   const dir = mkdtempSync(join(tmpdir(), "misfit-"));
@@ -111,7 +114,7 @@ function fakeClaude(events: object[], exitCode = 0) {
 const init = { type: "system", subtype: "init", tools: ["StructuredOutput"], mcp_servers: [], model: "claude-test-1" };
 const result = { type: "result", subtype: "success", is_error: false, result: "", structured_output: { findings: [claim({})] } };
 
-test("Claude Code runs with tools, MCP and the user's setup off, away from the project, and names its model", () => {
+test("Claude Code runs with tools, MCP and the user's setup off, away from the project, and names its model", standIn, () => {
   const fake = fakeClaude([init, result]);
   assert.deepEqual(askClaude("the prompt", { env: fake.env }), { claims: [claim({})], model: "claude-test-1" });
   const args = fake.read("args").split("\n");
@@ -122,13 +125,13 @@ test("Claude Code runs with tools, MCP and the user's setup off, away from the p
   assert.notEqual(fake.read("cwd").trim(), process.cwd());
 });
 
-test("the answer is refused if Claude Code had a tool or MCP server", () => {
+test("the answer is refused if Claude Code had a tool or MCP server", standIn, () => {
   for (const bad of [{ tools: ["StructuredOutput", "Bash"] }, { mcp_servers: [{ name: "files" }] }, { tools: undefined }]) {
     assert.throws(() => askClaude("p", { env: fakeClaude([{ ...init, ...bad }, result]).env }), /tools/);
   }
 });
 
-test("a failed run is an error, never an empty report", () => {
+test("a failed run is an error, never an empty report", standIn, () => {
   const failed = { type: "result", subtype: "success", is_error: true, result: "Not logged in" };
   assert.throws(() => askClaude("p", { env: fakeClaude([init, failed], 1).env }), /Not logged in/);
   assert.throws(() => askClaude("p", { env: fakeClaude([init]).env }), /no result/i);

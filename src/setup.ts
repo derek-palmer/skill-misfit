@@ -21,7 +21,7 @@ const isObject = (value: unknown): value is Json =>
 
 export function readSetup(home: string, cwd: string): Setup {
   const problems: string[] = [];
-  const show = (path: string) => (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
+  const show = (path: string) => (path.startsWith(home + sep) ? `~${path.slice(home.length).replaceAll(sep, "/")}` : path);
 
   /** The object at config[key]. A missing key is empty; any other type is a problem. */
   const section = (config: Json, key: string, path: string): Json => {

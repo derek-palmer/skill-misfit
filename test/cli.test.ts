@@ -23,10 +23,13 @@ function run(args: string[], { skill = "", answer, error }: { skill?: string; an
   writeFileSync(join(bin, "claude"), answer ? `#!/bin/sh\ncat > /dev/null\ncat "${home}/out"\n` : `#!/bin/sh\ncat "${home}/error" >&2\nexit 1\n`);
   writeFileSync(join(home, "error"), error ?? "called");
   chmodSync(join(bin, "claude"), 0o755);
-  const env = { ...process.env, HOME: home, PATH: bin + delimiter + process.env.PATH };
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: bin + delimiter + process.env.PATH };
   const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...args], { cwd: home, env, encoding: "utf8" });
   return { status, stdout, stderr };
 }
+
+// The stand-in claude is a shell script, which Windows cannot start by name.
+const standIn = { skip: process.platform === "win32" && "needs a shell script as the stand-in claude" };
 
 const good = "---\nname: demo\ndescription: Demo.\n---\nPush at once.\n";
 const contradiction = {
@@ -38,7 +41,7 @@ const contradiction = {
   needsName: "",
 };
 
-test("a clash prints both quotes and the model's name, and exits 1", () => {
+test("a clash prints both quotes and the model's name, and exits 1", standIn, () => {
   const { status, stdout } = run(["demo"], { skill: good, answer: { findings: [contradiction] } });
   assert.equal(status, 1);
   assert.match(stdout, /SKILL\.md:5\s+Push at once\./);
@@ -46,7 +49,7 @@ test("a clash prints both quotes and the model's name, and exits 1", () => {
   assert.match(stdout, /claude-test-1/);
 });
 
-test("terminal control characters from the skill or model never reach the terminal", () => {
+test("terminal control characters from the skill or model never reach the terminal", standIn, () => {
   const { stdout } = run(["demo"], { skill: good, answer: { findings: [contradiction] } });
   assert.doesNotMatch(stdout, /[\u001b\u202e]/);
 });
@@ -57,14 +60,14 @@ test("a very long quoted line is shortened", () => {
   assert.ok(stdout.length < 1500);
 });
 
-test("control characters in an error from claude never reach the terminal", () => {
+test("control characters in an error from claude never reach the terminal", standIn, () => {
   const { status, stderr } = run(["demo"], { skill: good, error: "bad\u001b[2J\u202e thing" });
   assert.equal(status, 2);
   assert.match(stderr, /bad.*thing/);
   assert.doesNotMatch(stderr, /[\u001b\u202e]/);
 });
 
-test("a skill that fits exits 0", () => {
+test("a skill that fits exits 0", standIn, () => {
   const { status, stdout } = run(["demo"], { skill: good, answer: { findings: [] } });
   assert.equal(status, 0);
   assert.match(stdout, /No misfits found/);
@@ -78,7 +81,7 @@ test("--static-only never calls claude, still checks metadata, and says what was
   assert.doesNotMatch(stderr, /called/);
 });
 
-test("when the model pass fails, metadata findings still print and the exit code is 2", () => {
+test("when the model pass fails, metadata findings still print and the exit code is 2", standIn, () => {
   const { status, stdout, stderr } = run(["demo"], { skill: "no frontmatter" });
   assert.equal(status, 2);
   assert.match(stdout, /no frontmatter/);
