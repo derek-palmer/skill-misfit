@@ -221,3 +221,114 @@ test("MCP servers and hooks are listed by name only, never with their commands o
 test("a config file that is not valid JSON is reported, not ignored", () => {
   assert.deepEqual(setup({ ".claude/settings.json": "{ nope" }).problems, ["~/.claude/settings.json is not valid JSON"]);
 });
+
+test("plugins synced from the signed-in claude.ai account count as installed, unless disabled", () => {
+  const plugin = (account: string, folder: string, name: string) => ({
+    [`.claude/plugins/synced/${account}/${folder}/.claude-plugin/plugin.json`]: { name },
+    [`.claude/plugins/synced/${account}/${folder}/skills/${name}-skill/SKILL.md`]: "x",
+    [`.claude/plugins/synced/${account}/${folder}/agents/${name}-agent.md`]: "x",
+    [`.claude/plugins/synced/${account}/${folder}/hooks/hooks.json`]: { hooks: { Stop: [] } },
+    [`.claude/plugins/synced/${account}/${folder}/.mcp.json`]: { mcpServers: { [`${name}-server`]: {} } },
+  });
+  const found = setup({
+    ".claude.json": { oauthAccount: { organizationUuid: "org", accountUuid: "me" } },
+    ".claude/settings.json": { enabledPlugins: { "off@synced": false } },
+    ...plugin("org_me", "1111~g2", "on"),
+    ...plugin("org_me", "2222", "off"),
+    ...plugin("org_other", "3333", "theirs"),
+    ".claude/plugins/synced/org_me/1111~g2.meta.json": {},
+  });
+  assert.deepEqual(found.skills, ["on:on-skill"]);
+  assert.deepEqual(found.agents, ["on:on-agent"]);
+  assert.deepEqual(found.hooks, ["Stop (plugin on)"]);
+  assert.deepEqual(found.mcpServers, ["on-server"]);
+  assert.deepEqual(found.problems, []);
+});
+
+test("synced plugins are skipped without a signed-in account, and one without a name is a problem", () => {
+  const files = { ".claude/plugins/synced/org_me/1111/.claude-plugin/plugin.json": { version: "1" } };
+  assert.deepEqual(setup(files).problems, []);
+  const oauthAccount = { organizationUuid: "org", accountUuid: "me" };
+  assert.deepEqual(setup({ ...files, ".claude.json": { oauthAccount } }).problems, [
+    "The plugin in ~/.claude/plugins/synced/org_me/1111 has no name",
+  ]);
+});
+
+const plugin = (manifest: object, files: Record<string, string | object> = {}) => {
+  const root = ".claude/plugins/synced/org_me/1111";
+  return setup({
+    ".claude.json": { oauthAccount: { organizationUuid: "org", accountUuid: "me" } },
+    [`${root}/.claude-plugin/plugin.json`]: { name: "p", ...manifest },
+    ...Object.fromEntries(Object.entries(files).map(([path, content]) => [`${root}/${path}`, content])),
+  });
+};
+
+test("skill folders named in plugin.json add to the default one", () => {
+  const files = { "skills/one/SKILL.md": "x", "extra/two/SKILL.md": "x", "solo/SKILL.md": "x" };
+  assert.deepEqual(plugin({ skills: ["./extra/", "./solo"] }, files).skills, ["p:one", "p:solo", "p:two"]);
+  assert.deepEqual(plugin({ skills: "./extra" }, files).skills, ["p:one", "p:two"]);
+  assert.deepEqual(plugin({ skills: "." }, { "SKILL.md": "x" }).skills, ["p:p"]);
+});
+
+test("commands and agents named in plugin.json replace the default folders", () => {
+  const files = { "commands/old.md": "x", "agents/old.md": "x", "more/new.md": "x", "more/sub/deep.md": "x" };
+  const found = plugin({ commands: ["./more", "./commands/gone.md"], agents: "./more/new.md" }, files);
+  assert.deepEqual(found.commands, ["p:new", "p:sub:deep"]);
+  assert.deepEqual(found.agents, ["p:new"]);
+  assert.deepEqual(plugin({ commands: { about: { content: "x" } } }, files).commands, ["p:about"]);
+});
+
+test("hooks and MCP servers in plugin.json, by path or inline, add to the default files", () => {
+  const found = plugin(
+    { hooks: ["./more.json", { SessionStart: [] }], mcpServers: ["./servers.json", { inline: { env: { KEY: "s3cret" } } }] },
+    {
+      "hooks/hooks.json": { hooks: { Stop: [] } },
+      "more.json": { hooks: { PreToolUse: [] } },
+      ".mcp.json": { mcpServers: { main: {} } },
+      "servers.json": { mcpServers: { file: {} } },
+    },
+  );
+  assert.deepEqual(found.hooks, ["PreToolUse (plugin p)", "SessionStart (plugin p)", "Stop (plugin p)"]);
+  assert.deepEqual(found.mcpServers, ["file", "inline", "main"]);
+  assert.doesNotMatch(JSON.stringify(found), /s3cret/);
+});
+
+test("plugin.json entries that cannot be used are problems", () => {
+  const manifest = "~/.claude/plugins/synced/org_me/1111/.claude-plugin/plugin.json";
+  const found = plugin({ skills: "../2222/skills", agents: 5, mcpServers: "https://example.com/server.mcpb" });
+  assert.deepEqual(found.problems, [
+    `A path under "skills" in ${manifest} is outside the plugin's folder`,
+    `An entry under "agents" in ${manifest} is not a path`,
+    `An MCP bundle under "mcpServers" in ${manifest} does not show its server names`,
+  ]);
+});
+
+test("a plugin's server file can leave out the mcpServers key", () => {
+  const flat = { $schema: "x", main: { url: "x" } };
+  assert.deepEqual(plugin({}, { ".mcp.json": flat }).mcpServers, ["main"]);
+  assert.deepEqual(plugin({ mcpServers: "./servers.json" }, { "servers.json": flat }).mcpServers, ["main"]);
+});
+
+test("a plugin.json path that leaves the plugin through a symlink is not read", () => {
+  const root = ".claude/plugins/synced/org_me/1111";
+  const { home, cwd } = machine({
+    ".claude.json": { oauthAccount: { organizationUuid: "org", accountUuid: "me" } },
+    [`${root}/.claude-plugin/plugin.json`]: { name: "p", mcpServers: "./link.json" },
+    "private.json": { mcpServers: { secret: {} } },
+  });
+  symlinkSync(join(home, "private.json"), join(home, root, "link.json"));
+  const found = readSetup(home, cwd);
+  assert.deepEqual(found.mcpServers, []);
+  assert.deepEqual(found.problems, [
+    `A path under "mcpServers" in ~/${root}/.claude-plugin/plugin.json is outside the plugin's folder`,
+  ]);
+});
+
+test("account ids that are not text do not name a synced folder", () => {
+  const found = setup({
+    ".claude.json": { oauthAccount: { organizationUuid: 1 } },
+    ".claude/plugins/synced/1_undefined/1111/.claude-plugin/plugin.json": { name: "p" },
+    ".claude/plugins/synced/1_undefined/1111/skills/one/SKILL.md": "x",
+  });
+  assert.deepEqual(found.skills, []);
+});
