@@ -75,7 +75,7 @@ It never runs anything from the skill, never follows symlinks in it, and never e
 
 - Duplicate skill names and shared trigger phrases: see
   [skill-doctor](https://github.com/xigua-wang/skill-doctor).
-- Security scanning: see [SkillVet](https://github.com/md1qamar/skillvet).
+- Security scanning: see [NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector).
 
 ## License
 

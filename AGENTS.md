@@ -15,7 +15,7 @@ show whether a prompt change works: for that, run the tool on real skills too.
 
 ## Settled decisions
 
-- Standalone tool. If the checks work, offer them upstream to SkillVet or ai-skill-audit.
+- Standalone tool. If the checks work, offer them upstream to ai-skill-audit.
 - TypeScript, run with `npx`.
 - Claude Code only at first.
 - The model pass uses the user's installed Claude Code with built-in tools and MCP servers turned off.
