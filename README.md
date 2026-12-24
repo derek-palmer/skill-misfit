@@ -4,7 +4,7 @@
 
 Before you install an agent skill, see where it does not fit your setup.
 
-**Status: first version, not on npm yet.**
+**Status: first version.**
 
 A skill is a set of instructions written by someone else. It can be free of malware and still be wrong
 for you. `skill-misfit` reads a skill as text and reports where it:
@@ -29,15 +29,10 @@ Contradicts your rules: The skill signs every comment, and your rules forbid sig
 
 You need Node 22.18 or later, and [Claude Code](https://code.claude.com) installed and logged in.
 
-```bash
-git clone https://github.com/derek-palmer/skill-misfit
-cd skill-misfit && npm install && npm run build && npm link
-```
-
-Then, from the project where you would use the skill:
+From the project where you would use the skill:
 
 ```bash
-skill-misfit path/to/skill-folder
+npx skill-misfit path/to/skill-folder
 ```
 
 - `--static-only` checks only the metadata and does not call Claude Code.

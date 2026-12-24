@@ -34,7 +34,8 @@ show whether a prompt change works: for that, run the tool on real skills too.
   any tools.
 - Don't invent requirements. When a product decision is needed, ask one focused question at a time, and
   record the answer above.
-- Work on a branch and open a pull request. The default branch needs the `Auntie Dot` check to pass.
+- Work on a branch and open a pull request. The default branch needs the `Auntie Dot` check and the three CI
+  jobs to pass.
 - Never commit secrets. Note where a secret lives, never its value.
 - No Claude attribution in commits, pull requests or issues.
 
